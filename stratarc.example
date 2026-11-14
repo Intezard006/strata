@@ -2,6 +2,8 @@
 # Mirrors the zathura look: translucent catppuccin background, white ink, transparent paper.
 
 set default-bg           "#1e1e2e99"
+set window-blur          true      # Hyprland: blur behind the window; strength is in hyprland.conf (map toggle-blur to flip)
+# set window-opacity     0.6       # alpha of default-bg only (a later default-bg wins)
 set recolor              true
 set original-paper       "#ffffff" # page colour when recolor is off (Ctrl-r); rgba(0,0,0,0) keeps pages transparent
 set recolor-lightcolor   "#1e1e2e"

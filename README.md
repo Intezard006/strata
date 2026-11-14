@@ -21,6 +21,8 @@ page numbers, `:goto #120` to PDF page 120, `:goto xii` to front matter. `Ctrl-t
 When `~/.config/nerv/palette.toml` (or `$XDG_CONFIG_HOME/nerv/palette.toml`) exists, the UI chrome (statusbar, help, index, pickers, popups) takes its colours from it: `field` backgrounds, `signal` text, `dim` secondary text, `grid` lines and outlines, `alarm` errors. An explicit `preview-bg` wins over the palette; `set nerv-chrome false` turns palette reading off. The file is read at start and on `:reload-config`. `gf` opens a small floating, pinned window with the current
 page (or the preview target) inside the same process; `strata --float FILE --page N` does the same from a script.
 Blurry scans: `recolor-contrast` (default 2.5, 1 = off) lifts grey ink towards solid for scans and line art (`recolor-contrast-vector true` for vector text too). Low-resolution images are upscaled smoothly when zoomed far in.
+`window-blur` (default true) switches Hyprland's blur behind the window off or on for this process (`:set window-blur false`, or `map` the unbound `toggle-blur`); blur strength stays in Hyprland's own config. `window-opacity 0.0-1.0` sets only the alpha of `default-bg`; profiles may set either.
+
 `Ctrl-r` toggles recolor off for the original PDF look: no recolouring, image classification or contrast curve, and pages sit on an opaque `original-paper` (default `#ffffff`; `rgba(0,0,0,0)` keeps them transparent). Previews, pins and the float window follow; a profile switch (`Ctrl-t`) keeps recolor off unless the profile sets `recolor`.
 
 Mouse: `wheel-step` (px per notch), `touchpad-scroll-factor`, `wheel-zoom-step` (Ctrl+wheel; 0 = `zoom-step`).

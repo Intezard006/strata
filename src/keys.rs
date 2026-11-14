@@ -54,6 +54,7 @@ pub enum Command {
     /// Cycle the recolor/keep override of the image under the cursor (or the largest on screen).
     ImageToggle,
     ToggleStatusbar,
+    ToggleBlur,
     Quit,
     CommandMode,
     SearchForward,
@@ -155,6 +156,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("book", "", "Toggle book mode: two-page spreads (options first-page-single, book-rtl); J/K move by spread"),
     ("image-toggle", "", "Cycle the image under the cursor (else the largest on screen) through keep / recolor / auto; saved per document"),
     ("toggle-statusbar", "", "Show or hide the statusbar"),
+    ("toggle-blur", "", "Toggle compositor blur behind the window (option window-blur; Hyprland only, blur strength is set in Hyprland's config)"),
     ("quit", "", "Quit"),
     ("command-mode", "", "Open the command line"),
     ("search-forward", "", "Start a forward search"),
@@ -271,6 +273,7 @@ pub fn parse_words(name: &str, args: &[String]) -> Result<Command, String> {
         "present" => Present,
         "image-toggle" => ImageToggle,
         "toggle-statusbar" => ToggleStatusbar,
+        "toggle-blur" => ToggleBlur,
         "quit" | "q" => Quit,
         "command-mode" => CommandMode,
         "search-forward" => SearchForward,

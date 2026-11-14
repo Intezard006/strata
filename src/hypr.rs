@@ -8,6 +8,22 @@ fn dispatch(lua: &str) {
     let _ = Command::new("hyprctl").args(["dispatch", lua]).output();
 }
 
+/// Switch compositor blur for every window of this process (pid selector, so several strata windows
+/// and the float window stay independent of each other). Fire-and-forget on a short-lived thread;
+/// silent outside Hyprland. The prop dies with the window, so nothing to undo on quit.
+pub fn set_blur(on: bool) {
+    if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_none() {
+        return;
+    }
+    let lua = format!("hl.dsp.window.set_prop({{prop=\"no_blur\", value=\"{}\", window=\"pid:{}\"}})", if on { 0 } else { 1 }, std::process::id());
+    std::thread::Builder::new().name("hypr".into()).stack_size(128 << 10).spawn(move || dispatch(&lua)).ok();
+}
+
+/// The blur state to send, if it differs from what was last sent.
+pub fn blur_change(sent: bool, want: bool) -> Option<bool> {
+    (sent != want).then_some(want)
+}
+
 /// Top-left of a `w` x `h` window in a monitor rectangle `(x, y, w, h)` for a position name.
 pub fn origin(pos: &str, mon: (i32, i32, i32, i32), size: (i32, i32)) -> (i32, i32) {
     let (mx, my, mw, mh) = mon;
@@ -54,6 +70,13 @@ pub fn place_float(class: &str, w: u32, h: u32, pos: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn blur_dedupe() {
+        assert_eq!(blur_change(true, true), None);
+        assert_eq!(blur_change(true, false), Some(false));
+        assert_eq!(blur_change(false, true), Some(true));
+    }
 
     #[test]
     fn positions() {

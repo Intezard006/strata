@@ -10,6 +10,8 @@ pub struct Config {
     pub cache_mb: usize,
     pub cache_max_mb: u64,
     pub default_bg: [u8; 4],
+    /// Compositor blur behind the window (Hyprland only; strength lives in its config).
+    pub window_blur: bool,
     pub recolor: Recolor,
     pub scroll_step: f32,
     /// Logical pixels per mouse-wheel notch.
@@ -102,6 +104,8 @@ pub const OPTIONS: &[(&str, &str)] = &[
     ("cache-mb", "Rendered page cache size in MB"),
     ("cache-max-mb", "Cap for the on-disk analysis/OCR cache in MB (LRU eviction)"),
     ("default-bg", "Window background colour (#rrggbb, #rrggbbaa, rgba(r,g,b,a))"),
+    ("window-blur", "Compositor blur behind the transparent window (true/false; Hyprland, strength is set in its config)"),
+    ("window-opacity", "Alpha of default-bg, 0-1: how much of the blurred background shows through"),
     ("recolor", "Recolor pages (true/false)"),
     ("original-paper", "Page colour while recolor is off (Ctrl-r); rgba(0,0,0,0) keeps pages transparent"),
     ("recolor-lightcolor", "Paper colour; same RGB as default-bg keeps pages transparent"),
@@ -151,6 +155,7 @@ impl Default for Config {
             cache_mb: 40,
             cache_max_mb: 2048,
             default_bg: [0x1e, 0x1e, 0x2e, 0x99],
+            window_blur: true,
             recolor: Recolor { light: [0x1e, 0x1e, 0x2e, 0xff], contrast: 2.5, ..Recolor::default() },
             scroll_step: 40.0,
             zoom_step: 10.0,
@@ -238,6 +243,11 @@ pub fn parse_color(s: &str) -> Result<[u8; 4], String> {
     Ok(out)
 }
 
+/// `c` with its alpha replaced by `a` (clamped to 0..1); RGB is kept.
+pub fn with_alpha(c: [u8; 4], a: f32) -> [u8; 4] {
+    [c[0], c[1], c[2], (a.clamp(0.0, 1.0) * 255.0).round() as u8]
+}
+
 fn fmt_color(c: [u8; 4]) -> String {
     format!("#{:02x}{:02x}{:02x}{:02x}", c[0], c[1], c[2], c[3])
 }
@@ -248,6 +258,8 @@ impl Config {
             "cache-mb" => self.cache_mb = parse_num(v, 1.0, 4096.0)? as usize,
             "cache-max-mb" => self.cache_max_mb = parse_num(v, 16.0, 1_000_000.0)? as u64,
             "default-bg" => self.default_bg = parse_color(v)?,
+            "window-blur" => self.window_blur = parse_bool(v)?,
+            "window-opacity" => self.default_bg = with_alpha(self.default_bg, parse_num(v, 0.0, 1.0)?),
             "recolor" => self.recolor.enabled = parse_bool(v)?,
             "original-paper" => self.recolor.paper = parse_color(v)?,
             "recolor-lightcolor" => self.recolor.light = parse_color(v)?,
@@ -325,6 +337,8 @@ impl Config {
             "cache-mb" => self.cache_mb.to_string(),
             "cache-max-mb" => self.cache_max_mb.to_string(),
             "default-bg" => fmt_color(self.default_bg),
+            "window-blur" => self.window_blur.to_string(),
+            "window-opacity" => format!("{:.2}", self.default_bg[3] as f32 / 255.0),
             "recolor" => self.recolor.enabled.to_string(),
             "original-paper" => fmt_color(self.recolor.paper),
             "recolor-lightcolor" => fmt_color(self.recolor.light),
@@ -483,6 +497,26 @@ pub fn read(path: &Path, depth: u32, items: &mut Vec<Item>, errors: &mut Vec<Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn blur_and_opacity_options() {
+        let mut c = Config::default();
+        assert!(c.window_blur);
+        c.set("window-blur", "false").unwrap();
+        assert_eq!(c.get("window-blur").unwrap(), "false");
+        assert!(c.set("window-blur", "maybe").is_err());
+        c.set("window-opacity", "0.5").unwrap();
+        assert_eq!(c.default_bg, [0x1e, 0x1e, 0x2e, 128]);
+        assert_eq!(c.get("window-opacity").unwrap(), "0.50");
+        for bad in ["-0.1", "1.5", "x"] {
+            assert!(c.set("window-opacity", bad).is_err());
+        }
+        assert_eq!(c.default_bg[3], 128);
+        c.set("default-bg", "#000000").unwrap();
+        assert_eq!(c.default_bg, [0, 0, 0, 255]);
+        assert_eq!(with_alpha([1, 2, 3, 4], 2.0), [1, 2, 3, 255]);
+        assert_eq!(with_alpha([1, 2, 3, 4], -1.0), [1, 2, 3, 0]);
+    }
 
     #[test]
     fn contrast_options() {

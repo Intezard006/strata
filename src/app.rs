@@ -160,6 +160,8 @@ struct Applied {
     auto_index: AutoIndex,
     /// first-page-single and book-rtl as the layout was built.
     book: (bool, bool),
+    /// Blur state last sent to Hyprland (the default, on, needs no call).
+    blur: bool,
 }
 
 pub struct App {
@@ -261,6 +263,8 @@ pub struct App {
     in_float: bool,
     float_close: bool,
     float_placed: bool,
+    /// The window is mapped, so blur can be applied.
+    blur_ready: bool,
     /// The only window is a float window (`--float`).
     float_solo: bool,
     start_page: Option<u32>,
@@ -320,7 +324,7 @@ impl App {
             layout: Layout::new(sizes, cfg.page_gap),
             path,
             name,
-            applied: Applied { recolor: cfg.effective_recolor(), gap: cfg.page_gap, font: (String::new(), 0.0), auto_index: cfg.auto_index, book: (cfg.first_page_single, cfg.book_rtl) },
+            applied: Applied { recolor: cfg.effective_recolor(), gap: cfg.page_gap, font: (String::new(), 0.0), auto_index: cfg.auto_index, book: (cfg.first_page_single, cfg.book_rtl), blur: true },
             bg: premultiply(cfg.default_bg),
             cache: TileCache::new(cfg.cache_mb << 20),
             cfg,
@@ -395,6 +399,7 @@ impl App {
             in_float: false,
             float_close: false,
             float_placed: false,
+            blur_ready: false,
             float_solo: opts.float,
             start_page: opts.page,
             wanted_main: Vec::new(),
@@ -529,9 +534,21 @@ impl App {
             self.applied.auto_index = self.cfg.auto_index;
             self.refresh_index();
         }
+        self.sync_blur();
         self.sync_watch();
         self.clamp_scroll();
         self.redraw();
+    }
+
+    /// Send `window-blur` to Hyprland once the window is mapped, and only when it changed.
+    fn sync_blur(&mut self) {
+        if !self.blur_ready {
+            return;
+        }
+        if let Some(on) = crate::hypr::blur_change(self.applied.blur, self.cfg.window_blur) {
+            self.applied.blur = on;
+            crate::hypr::set_blur(on);
+        }
     }
 
     // ---- analysis -----------------------------------------------------------------------
@@ -1785,6 +1802,11 @@ impl App {
                 self.cfg.statusbar = !self.cfg.statusbar;
                 self.clamp_scroll();
             }
+            Command::ToggleBlur => {
+                self.cfg.window_blur = !self.cfg.window_blur;
+                self.apply_config();
+                self.msg(format!("window-blur: {}", self.cfg.window_blur));
+            }
             Command::Quit => el.exit(),
             Command::SetMarkPrompt | Command::JumpMarkPrompt => {
                 self.mark_prompt = Some(cmd == Command::SetMarkPrompt);
@@ -2799,6 +2821,10 @@ impl App {
         }
         let _ = window.pre_present_notify();
         let _ = buf.present();
+        if !self.blur_ready {
+            self.blur_ready = true;
+            self.sync_blur();
+        }
         if self.float_solo {
             self.place_float();
         }
