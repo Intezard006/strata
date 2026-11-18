@@ -40,6 +40,7 @@ use crate::ui::popup::{self, Popup};
 use crate::ui::pin::Pin;
 use crate::ui::select::{self, Ch, Highlight, Selection};
 
+mod chem;
 mod hl;
 mod pin;
 pub use hl::write_highlights;
@@ -227,6 +228,9 @@ pub struct App {
     analysis: Option<Analysis>,
     pv: Option<Store>,
     pv_refs: HashMap<u32, Vec<Ref>>,
+    /// Chemical names of this document (`chem.bin`) and their per-page hover rectangles.
+    chem: Option<crate::chem::Store>,
+    chem_refs: HashMap<u32, Vec<crate::chem::Occ>>,
     popup: Option<Popup>,
     popup_seq: u64,
     /// The reference under the mouse (page, index on page) and when its popup should open.
@@ -374,6 +378,8 @@ impl App {
             index_auto: None,
             pv: None,
             pv_refs: HashMap::new(),
+            chem: None,
+            chem_refs: HashMap::new(),
             popup: None,
             popup_seq: 0,
             hover: popup::HoverTimer::default(),
@@ -575,11 +581,13 @@ impl App {
     fn start_analysis(&mut self, force_ocr: bool, mut recompute: bool) {
         self.cancel_job();
         let Ok(dir) = cache::dir_for(&self.path) else { return };
+        let chem_tools = self.chem_tools();
         if !force_ocr && !recompute {
             if let Some(a) = cache::load(&dir) {
                 let need_previews = self.cfg.previews && !a.previews.done && self.cfg.auto_analyze;
+                let need_chem = chem_tools.is_some() && a.chem.version != crate::chem::VERSION && self.cfg.auto_analyze;
                 self.apply_analysis(a, &dir);
-                if !need_previews {
+                if !need_previews && !need_chem {
                     self.maybe_start_images();
                     return;
                 }
@@ -602,6 +610,10 @@ impl App {
         }
         if !self.cfg.previews {
             args.push("--no-previews");
+        }
+        let jar = chem_tools.as_ref().map(|t| t.jar.display().to_string()).unwrap_or_default();
+        if chem_tools.is_some() {
+            args.extend(["--chem", "--opsin-jar", jar.as_str()]);
         }
         self.spawn_job(&args, JobKind::Analyze);
     }
@@ -657,6 +669,7 @@ impl App {
         }
         self.pv = if self.cfg.previews && a.previews.done { Store::open(dir) } else { None };
         self.pv_refs.clear();
+        self.load_chem(dir, &a);
         self.popup = None;
         self.hover.cancel();
         self.analysis = Some(a);
@@ -1399,6 +1412,15 @@ impl App {
                     self.mods = saved;
                 }
             }
+            Ext::Exec(line) if debug() && line.starts_with("debug-hover ") => {
+                // developer aid: rest the mouse at a window point (the hover timer then fires as usual)
+                let n: Vec<f64> = line["debug-hover ".len()..].split_whitespace().filter_map(|x| x.parse().ok()).collect();
+                if n.len() == 2 {
+                    self.cursor = (n[0], n[1]);
+                    self.mouse_move();
+                    self.update_hover();
+                }
+            }
             Ext::Exec(line) if debug() && line.starts_with("debug-click") => {
                 self.mouse_button(MouseButton::Left);
             }
@@ -1886,7 +1908,9 @@ impl App {
                 }
             }
             Command::PopupYank => {
-                if let Some(n) = self.popup.as_ref().and_then(|p| p.note.clone()) {
+                if let Some(smi) = self.popup.as_ref().and_then(|p| p.smiles.clone()) {
+                    self.to_clipboard(smi);
+                } else if let Some(n) = self.popup.as_ref().and_then(|p| p.note.clone()) {
                     self.to_clipboard(n);
                 } else if let (Some(p), Some(pv)) = (&self.popup, &self.pv) {
                     let t = &pv.targets[p.target as usize];
@@ -1959,6 +1983,7 @@ impl App {
             Command::Note(t) => self.note_selection(t),
             Command::HDelete => self.delete_selection_highlight(),
             Command::HList => self.open_hlist(),
+            Command::Chem => self.open_chem_list(),
             Command::HExport(p) => self.export_highlights(p),
             Command::HWrite(p, force) => self.write_highlights_pdf(p, force),
             Command::Snip => self.arm_snip(false),
@@ -2119,7 +2144,10 @@ impl App {
 
     /// The reference under the mouse: (page, index on that page).
     fn ref_at(&mut self) -> Option<(u32, usize, Ref)> {
-        self.pv.as_ref()?;
+        if self.pv.is_none() || !self.cfg.previews {
+            // a chemical name has no preview target; its key is offset so it never collides
+            return self.chem_at().map(|(p, k, n)| (p, k, Ref { rect: [0.0; 4], target: n }));
+        }
         let s = self.scale();
         let (mx, my) = (self.cursor.0 as f32, self.cursor.1 as f32);
         if my >= self.doc_h() as f32 || mx < 0.0 || my < 0.0 {
@@ -2128,12 +2156,14 @@ impl App {
         let (xp, yp) = (self.x0() + mx / s, self.sy + my / s);
         let (p, lx, ly) = self.page_point(xp, yp);
         let page = p as u32;
-        self.refs_for(page).iter().enumerate().find(|(_, r)| lx >= r.rect[0] - 1.0 && lx <= r.rect[2] + 1.0 && ly >= r.rect[1] - 1.0 && ly <= r.rect[3] + 1.0).map(|(i, r)| (page, i, *r))
+        let hit = self.refs_for(page).iter().enumerate().find(|(_, r)| lx >= r.rect[0] - 1.0 && lx <= r.rect[2] + 1.0 && ly >= r.rect[1] - 1.0 && ly <= r.rect[3] + 1.0).map(|(i, r)| (page, i, *r));
+        // an existing preview reference wins over a chemical name at the same spot
+        hit.or_else(|| self.chem_at().map(|(p, k, n)| (p, k, Ref { rect: [0.0; 4], target: n })))
     }
 
     /// Mouse moved: arm or cancel the hover timer, close a hover popup the mouse left.
     fn update_hover(&mut self) {
-        let active = self.cfg.previews && self.pv.is_some() && self.present.is_none() && matches!(self.overlay, Overlay::None) && self.mode == Mode::Normal;
+        let active = ((self.cfg.previews && self.pv.is_some()) || self.chem.is_some()) && self.present.is_none() && matches!(self.overlay, Overlay::None) && self.mode == Mode::Normal;
         if !active {
             return;
         }
@@ -2154,12 +2184,20 @@ impl App {
     /// Open the popup for the reference the mouse rests on.
     fn hover_fire(&mut self) {
         let Some((page, i)) = self.hover.key else { return };
+        if i >= chem::CHEM_KEY {
+            self.hover_chem(page, i);
+            self.redraw();
+            return;
+        }
         let Some((target, rect)) = self.refs_for(page).get(i).map(|r| (r.target, r.rect)) else { return };
         self.open_popup(target, Some((page, rect)), true);
         self.redraw();
     }
 
     fn open_popup(&mut self, target: u32, from: Option<(u32, [f32; 4])>, hover: bool) {
+        if target & chem::CHEM_ID != 0 {
+            return self.open_chem_popup(target & !chem::CHEM_ID, from, hover);
+        }
         let Some(pv) = &self.pv else { return };
         let Some(t) = pv.targets.get(target as usize) else { return };
         let map = self.analysis.as_ref().map(|a| &a.page_map);
@@ -2186,7 +2224,7 @@ impl App {
         if debug() {
             eprintln!("open popup target {target} hover={hover}");
         }
-        self.popup = Some(Popup { target, id: 0, tile: None, zoom: 1.0, scroll: 0, hover, anchor, ref_rect, title, note: None, rect: (0, 0, 0, 0) });
+        self.popup = Some(Popup { target, id: 0, tile: None, zoom: 1.0, scroll: 0, hover, anchor, ref_rect, title, note: None, smiles: None, info: None, rect: (0, 0, 0, 0) });
         if !hover {
             self.mode = Mode::Popup;
         }
@@ -2194,6 +2232,9 @@ impl App {
     }
 
     fn request_popup(&mut self) {
+        if self.popup.as_ref().is_some_and(|p| p.smiles.is_some()) {
+            return self.request_chem_popup();
+        }
         let (Some(p), Some(pv)) = (self.popup.as_mut(), self.pv.as_ref()) else { return };
         let Some(t) = pv.targets.get(p.target as usize) else { return };
         let (rw, rh) = ((t.rect[2] - t.rect[0]).max(4.0), (t.rect[3] - t.rect[1]).max(4.0));
@@ -2218,6 +2259,9 @@ impl App {
     }
 
     fn popup_jump(&mut self) {
+        if self.popup.as_ref().is_some_and(|p| p.smiles.is_some()) {
+            return self.close_popup();
+        }
         let Some(t) = self.popup.as_ref().and_then(|p| self.pv.as_ref().and_then(|pv| pv.targets.get(p.target as usize).cloned())) else { return };
         self.close_popup();
         if matches!(self.overlay, Overlay::List(_)) {
@@ -2228,7 +2272,7 @@ impl App {
     }
 
     fn start_preview_hints(&mut self) {
-        if !self.cfg.previews || self.pv.is_none() {
+        if (!self.cfg.previews || self.pv.is_none()) && self.chem.is_none() {
             self.err("No previews (analysis pending, or `previews` is off)".into());
             return;
         }
@@ -2238,12 +2282,18 @@ impl App {
         let mut found: Vec<(u32, [f32; 4], u32)> = Vec::new();
         for p in self.shown_pages(vh) {
             let (_, py) = self.page_origin(p);
-            for r in self.refs_for(p as u32).clone() {
-                let (y0, y1) = (py as f32 + r.rect[1] * s, py as f32 + r.rect[3] * s);
-                if y1 > 0.0 && y0 < doc_h {
-                    found.push((p as u32, r.rect, r.target));
+            if self.cfg.previews && self.pv.is_some() {
+                for r in self.refs_for(p as u32).clone() {
+                    let (y0, y1) = (py as f32 + r.rect[1] * s, py as f32 + r.rect[3] * s);
+                    if y1 > 0.0 && y0 < doc_h {
+                        found.push((p as u32, r.rect, r.target));
+                    }
                 }
             }
+        }
+        if self.chem.is_some() {
+            let pages: Vec<usize> = self.shown_pages(vh).collect();
+            found.extend(self.chem_hints(&pages, doc_h));
         }
         if found.is_empty() {
             self.err("No previewable references on screen".into());
@@ -2716,6 +2766,7 @@ impl App {
                 PickKind::Recent => "RECENT",
                 PickKind::Palette => "PALETTE",
                 PickKind::Highlights => "HIGHLIGHTS",
+                PickKind::Chem => "CHEMISTRY",
             },
             (_, Mode::Popup) => "PREVIEW",
             (_, Mode::Index) => "INDEX",

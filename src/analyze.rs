@@ -330,7 +330,10 @@ pub fn run(args: &[String]) -> ExitCode {
     let flag = |f: &str| args.iter().any(|a| a == f);
     let cap_mb: u64 = args.iter().position(|a| a == "--cache-max-mb").and_then(|i| args.get(i + 1)).and_then(|v| v.parse().ok()).unwrap_or(2048);
     install_term_handler();
-    let result = if flag("--images-only") { image_job(&file, cap_mb) } else { analyze(&file, flag("--ocr"), flag("--no-ocr"), flag("--force"), cap_mb, !flag("--no-previews")) };
+    // the viewer resolved the tools already: it passes the jar it found
+    let jar = args.iter().position(|a| a == "--opsin-jar").and_then(|i| args.get(i + 1)).cloned().unwrap_or_default();
+    let tools = if flag("--chem") { crate::chem::find_tools(&jar).ok() } else { None };
+    let result = if flag("--images-only") { image_job(&file, cap_mb) } else { analyze(&file, flag("--ocr"), flag("--no-ocr"), flag("--force"), cap_mb, !flag("--no-previews"), tools) };
     match result {
         Ok(()) => {
             say("D");
@@ -343,7 +346,7 @@ pub fn run(args: &[String]) -> ExitCode {
     }
 }
 
-fn analyze(file: &Path, force_ocr: bool, no_ocr: bool, force: bool, cap_mb: u64, want: bool) -> Result<(), String> {
+fn analyze(file: &Path, force_ocr: bool, no_ocr: bool, force: bool, cap_mb: u64, want: bool, chem: Option<crate::chem::Tools>) -> Result<(), String> {
     let dir = cache::dir_for(file).map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     cache::touch(&dir);
@@ -393,6 +396,7 @@ fn analyze(file: &Path, force_ocr: bool, no_ocr: bool, force: bool, cap_mb: u64,
     let mut hist: BTreeMap<u32, u64> = BTreeMap::new();
     let mut edges: Vec<Vec<Cand>> = Vec::with_capacity(n);
     let (mut sizes, mut targets, mut raw_refs, mut raw_links) = (Vec::with_capacity(n), Vec::new(), Vec::new(), Vec::new());
+    let mut chem_col = crate::chem::Collector::default();
     for p in 0..n {
         if p > 0 && p % REOPEN_EVERY == 0 {
             // MuPDF keeps every touched page's objects; reopening bounds the child's peak memory
@@ -403,13 +407,16 @@ fn analyze(file: &Path, force_ocr: bool, no_ocr: bool, force: bool, cap_mb: u64,
         if p % PROGRESS_EVERY == 0 {
             say(&format!("P {p} {n}"));
         }
-        match analyze_page(&doc, p, want) {
+        match analyze_page(&doc, p, want || chem.is_some()) {
             Some(info) => {
                 sizes.push(info.size);
                 if let Some(pin) = &info.pin {
-                    let (t, r) = previews::extract_page(pin);
-                    targets.extend(t);
-                    raw_refs.extend(r);
+                    if want {
+                        let (t, r) = previews::extract_page(pin);
+                        targets.extend(t);
+                        raw_refs.extend(r);
+                    }
+                    crate::chem::extract_page(pin, &mut chem_col);
                 }
                 raw_links.extend(info.links);
                 has_text.push(info.chars >= TEXT_MIN_CHARS);
@@ -438,8 +445,55 @@ fn analyze(file: &Path, force_ocr: bool, no_ocr: bool, force: bool, cap_mb: u64,
         pstore::write(&dir, &built, n).map_err(|e| e.to_string())?;
         pinfo = cache::PreviewInfo { done: true, targets: built.targets.len() as u32, refs: built.refs.len() as u32 };
     }
-    let a = Analysis { version: cache::VERSION, pages: n as u32, has_text, scanned, ocr, index, index_source, page_map, previews: pinfo, extras: Default::default() };
+    let mut cinfo = cache::ChemInfo::default();
+    if let Some(t) = &chem {
+        say("S chemical names...");
+        cinfo = chem_pass(chem_col, t, &dir, n);
+    }
+    let a = Analysis { version: cache::VERSION, pages: n as u32, has_text, scanned, ocr, index, index_source, page_map, previews: pinfo, extras: Default::default(), chem: cinfo };
     cache::save(&dir, &a).map_err(|e| e.to_string())
+}
+
+/// Resolve the collected candidates and write `chem.bin`. Failures (no java, OPSIN hanging, ...) leave the
+/// feature without results for this document and never fail the analysis.
+fn chem_pass(col: crate::chem::Collector, t: &crate::chem::Tools, dir: &Path, pages: usize) -> cache::ChemInfo {
+    use crate::chem;
+    let candidates = col.unique() as u32;
+    if std::env::var_os("STRATA_DEBUG").is_some() {
+        eprintln!("chem: {candidates} distinct candidates, {} occurrences", col.occs.len());
+    }
+    let fail = |e: String| cache::ChemInfo { version: chem::VERSION, candidates, error: e, ..Default::default() };
+    let _ = std::fs::remove_file(chem::bin_path(dir));
+    match chem::resolve(col, t, &dir.join("chem.tmp")) {
+        Ok(b) => match chem::write(dir, &b, pages) {
+            Ok(()) => cache::ChemInfo { version: chem::VERSION, candidates, accepted: b.accepted, names: b.names.len() as u32, occs: b.occs.len() as u32, error: String::new() },
+            Err(e) => fail(e.to_string()),
+        },
+        Err(e) => fail(e),
+    }
+}
+
+/// `strata --dump-chem <file> [first] [last]`: developer aid. Every name found on those pages (1-based)
+/// with its rectangle and SMILES, read from the cache.
+pub fn dump_chem(args: &[String]) -> ExitCode {
+    let Some(f) = args.first().map(PathBuf::from) else { return ExitCode::from(2) };
+    let Ok(dir) = cache::dir_for(&f) else { return ExitCode::FAILURE };
+    let Some(store) = crate::chem::Store::open(&dir) else {
+        let why = cache::load(&dir).map(|a| a.chem.error).filter(|e| !e.is_empty()).unwrap_or_else(|| "run strata --analyze FILE --chem first".into());
+        eprintln!("no chemical names in the cache ({why})");
+        return ExitCode::FAILURE;
+    };
+    let a: u32 = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(1).max(1);
+    let b: u32 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(u32::MAX);
+    eprintln!("{} names, {} occurrences", store.name_count(), store.occ_count());
+    for (p, o) in store.all_occs() {
+        if p + 1 < a || p + 1 > b {
+            continue;
+        }
+        let Some(e) = store.entry(o.name) else { continue };
+        println!("p{:<4} [{:6.1} {:6.1} {:6.1} {:6.1}] {:<32} {}  {} {}", p + 1, o.rect[0], o.rect[1], o.rect[2], o.rect[3], e.name, e.smiles, e.formula, e.mass);
+    }
+    ExitCode::SUCCESS
 }
 
 /// The PDF's own outline, flattened.

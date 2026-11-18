@@ -1,6 +1,7 @@
 mod analyze;
 mod app;
 mod cache;
+mod chem;
 mod config;
 mod db;
 mod ext;
@@ -47,6 +48,7 @@ fn main() -> ExitCode {
         Some("--dump-lines") => return analyze::dump_lines(&argv[1..]),
         Some("--write-index") => return analyze::write_index(&argv[1..]),
         Some("--write-highlights") => return app::write_highlights(&argv[1..]),
+        Some("--dump-chem") => return analyze::dump_chem(&argv[1..]),
         Some("--dump-previews") => return analyze::dump_previews(&argv[1..]),
         Some("--dump-recall") => return analyze::dump_recall(&argv[1..]),
         Some("--dump-images") => return render::dump_images(&argv[1..]),

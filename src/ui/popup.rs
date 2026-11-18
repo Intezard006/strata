@@ -21,6 +21,9 @@ pub struct Popup {
     pub title: String,
     /// A note's text (highlight notes); such a popup has no tile.
     pub note: Option<String>,
+    /// A chemical name's SMILES (`y` copies it); such a popup shows `info` (formula, mass) under the title.
+    pub smiles: Option<String>,
+    pub info: Option<String>,
     /// Last drawn panel rectangle (x, y, w, h), for hit testing.
     pub rect: (i32, i32, i32, i32),
 }
@@ -145,7 +148,10 @@ pub fn draw(cv: &mut Canvas, t: &mut TextRenderer, p: &mut Popup, bottom_reserve
             let widest = ls.iter().map(|l| t.width(l)).max().unwrap_or(0).max(t.width(&p.title));
             ((widest + 2 * PAD + 8).min(cv.w * 95 / 100), (ls.len() as i32 * t.line_h + t.line_h + 6 + PAD + 4).min(vh * 80 / 100))
         }
-        None => panel_size(p.tile.as_ref(), cv.w, vh, p.zoom, t.line_h),
+        None => {
+            let (w, h) = panel_size(p.tile.as_ref(), cv.w, vh, p.zoom, t.line_h);
+            (w, if p.info.is_some() { (h + t.line_h).min(vh * 90 / 100) } else { h })
+        }
     };
     let (x, y) = place(w, h, cv.w, vh, p.ref_rect, p.anchor);
     p.rect = (x, y, w, h);
@@ -154,8 +160,12 @@ pub fn draw(cv: &mut Canvas, t: &mut TextRenderer, p: &mut Popup, bottom_reserve
     cv.fill_rect(x, y, w, h, pm([bg[0], bg[1], bg[2]], bg[3]));
     outline(cv, x, y, w, h, pm(theme().line, 0xff));
     t.draw(cv, x + PAD, y + 3, &p.title, accent(), w - 2 * PAD);
-    let body_y = y + t.line_h + 6;
-    let body_h = h - (t.line_h + 6) - 1;
+    let mut body_y = y + t.line_h + 6;
+    if let Some(i) = &p.info {
+        t.draw(cv, x + PAD, body_y - 3, i, dim(), w - 2 * PAD);
+        body_y += t.line_h;
+    }
+    let body_h = y + h - body_y - 1;
     if let Some(ls) = note_lines {
         let max_scroll = (ls.len() as i32 * t.line_h + PAD - body_h).max(0);
         p.scroll = p.scroll.min(max_scroll);

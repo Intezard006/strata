@@ -10,6 +10,7 @@ pub enum PickKind {
     Recent,
     Palette,
     Highlights,
+    Chem,
 }
 
 /// What Enter does with an item.

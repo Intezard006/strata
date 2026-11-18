@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-mupdf = { version = "0.8.0", default-features = false, features = ["epub","cbz","xps","img","html","base14-fonts"] }
+mupdf = { version = "0.8.0", default-features = false, features = ["svg","epub","cbz","xps","img","html","base14-fonts"] }
 mupdf-sys = { version = "0.8.0", default-features = false }
 fontdue = { version = "0.9", default-features = false }
 serde = { version = "1", features = ["derive"] }

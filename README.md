@@ -14,6 +14,14 @@ Quick tour: `j k` scroll, `Space`/`J` next page, `gg G` first/last, `Tab` index,
 hints, `gp` list of equations/theorems/figures, `/` search, `m a` set mark, `' a` jump to it (`A`-`Z` are global
 and reopen their file), `:bmark NAME`, `gb`/`:blist` bookmarks, `:recent` recent files.
 
+Chemical names (`pyrrole`, `2-methylpropan-1-ol`, `THF`, element names) show their structure, formula and molar
+mass when hovered or picked with `p`; `y` in that popup copies the SMILES and `:chem` lists every name in the book.
+It needs `java`, `obabel` and the OPSIN jar (`opsin.jar` from OPSIN 2.9.0 cli, jar-with-dependencies) in
+`~/.local/share/strata/` (or `set opsin-jar PATH`). Option `chem-names` is `auto` (on when all three exist), `true` or
+`false`; when off it costs nothing. The work runs once per document in the niced analysis child (OPSIN has a 120 s
+timeout, no java just means no results) and is cached in `chem.bin`; the viewer reads it lazily per hover.
+`strata --dump-chem FILE [first] [last]` prints what was found.
+
 `Ctrl-p` opens a command palette over commands, index entries, bookmarks, previews and recent files (prefix `>`
 commands, `#` index, `@` bookmarks, `=` previews, `%` recent). `:goto 120` goes to printed page 120 when the book has
 page numbers, `:goto #120` to PDF page 120, `:goto xii` to front matter. `Ctrl-t` cycles look profiles (`normal`,

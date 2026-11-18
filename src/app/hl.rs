@@ -276,7 +276,7 @@ impl App {
         let Some(h) = self.hl_cache.get(&(p as u32)).and_then(|hs| hs.iter().find(|h| select::marker_rect(h, pw).is_some_and(|m| select::hit(m, (lx, ly), 2.0)))).cloned() else { return false };
         let map = self.analysis.as_ref().map(|a| &a.page_map);
         let title = format!("Note — p.{}", pages::label(map, h.page));
-        self.popup = Some(Popup { target: u32::MAX, id: 0, tile: None, zoom: 1.0, scroll: 0, hover: false, anchor: (mx as i32, my as i32), ref_rect: None, title, note: Some(h.note), rect: (0, 0, 0, 0) });
+        self.popup = Some(Popup { target: u32::MAX, id: 0, tile: None, zoom: 1.0, scroll: 0, smiles: None, info: None, hover: false, anchor: (mx as i32, my as i32), ref_rect: None, title, note: Some(h.note), rect: (0, 0, 0, 0) });
         self.mode = Mode::Popup;
         true
     }

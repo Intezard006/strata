@@ -31,6 +31,8 @@ pub struct Config {
     pub auto_index: AutoIndex,
     pub auto_analyze: bool,
     pub previews: bool,
+    pub chem_names: ChemMode,
+    pub opsin_jar: String,
     pub preview_hover_ms: u64,
     pub preview_max_scale: f32,
     pub preview_bg: [u8; 4],
@@ -92,6 +94,14 @@ pub fn apply_profile(profiles: &[Profile], name: &str, base: &Config, cfg: &mut 
     Some(p.opts.iter().filter_map(|(o, v)| cfg.set(o, v).err()).collect())
 }
 
+/// `chem-names`: auto = on when java, obabel and the OPSIN jar are found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChemMode {
+    Auto,
+    On,
+    Off,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AutoIndex {
     Auto,
@@ -130,6 +140,8 @@ pub const OPTIONS: &[(&str, &str)] = &[
     ("auto-index", "Generated index: auto (only without outline), always, off"),
     ("auto-analyze", "Analyse documents in a background process (true/false)"),
     ("previews", "Hover/keyboard previews of equations, theorems, figures (true/false)"),
+    ("chem-names", "Hover chemical names for their structure: auto (when java, obabel and the OPSIN jar exist), true, false"),
+    ("opsin-jar", "Path of the OPSIN jar (default ~/.local/share/strata/opsin.jar)"),
     ("preview-hover-ms", "Hover time before a preview popup opens, in ms"),
     ("preview-bg", "Preview popup background (#rrggbbaa)"),
     ("nerv-chrome", "NERV colours from ~/.config/nerv/palette.toml (true/false)"),
@@ -171,6 +183,8 @@ impl Default for Config {
             auto_index: AutoIndex::Auto,
             auto_analyze: true,
             previews: true,
+            chem_names: ChemMode::Auto,
+            opsin_jar: String::new(),
             preview_hover_ms: 300,
             preview_max_scale: 3.0,
             preview_bg: [0x1e, 0x1e, 0x2e, 0xf2],
@@ -294,6 +308,15 @@ impl Config {
             "auto-ocr" => self.auto_ocr = parse_bool(v)?,
             "auto-analyze" => self.auto_analyze = parse_bool(v)?,
             "previews" => self.previews = parse_bool(v)?,
+            "chem-names" => {
+                self.chem_names = match v {
+                    "auto" => ChemMode::Auto,
+                    "true" | "on" => ChemMode::On,
+                    "false" | "off" => ChemMode::Off,
+                    _ => return Err(format!("chem-names: expected auto|true|false, got {v}")),
+                }
+            }
+            "opsin-jar" => self.opsin_jar = v.to_string(),
             "preview-hover-ms" => self.preview_hover_ms = parse_num(v, 0.0, 5000.0)? as u64,
             "preview-max-scale" => self.preview_max_scale = parse_num(v, 0.5, 8.0)?,
             "preview-bg" => {
@@ -362,6 +385,13 @@ impl Config {
             "auto-ocr" => self.auto_ocr.to_string(),
             "auto-analyze" => self.auto_analyze.to_string(),
             "previews" => self.previews.to_string(),
+            "chem-names" => match self.chem_names {
+                ChemMode::Auto => "auto",
+                ChemMode::On => "true",
+                ChemMode::Off => "false",
+            }
+            .to_string(),
+            "opsin-jar" => self.opsin_jar.clone(),
             "preview-hover-ms" => self.preview_hover_ms.to_string(),
             "preview-max-scale" => self.preview_max_scale.to_string(),
             "preview-bg" => fmt_color(self.preview_bg),

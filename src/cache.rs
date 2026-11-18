@@ -72,6 +72,21 @@ pub struct PreviewInfo {
     pub refs: u32,
 }
 
+/// Result of the chemical-name pass (`chem.bin`). `version` 0 means it never ran for this document.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct ChemInfo {
+    pub version: u32,
+    /// Distinct candidate strings spotted in the text.
+    pub candidates: u32,
+    /// Candidates OPSIN turned into a structure.
+    pub accepted: u32,
+    pub names: u32,
+    pub occs: u32,
+    /// Why the pass produced nothing (OPSIN timed out, ...).
+    #[serde(default)]
+    pub error: String,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct Analysis {
     pub version: u32,
@@ -89,6 +104,8 @@ pub struct Analysis {
     pub previews: PreviewInfo,
     #[serde(default)]
     pub extras: Extras,
+    #[serde(default)]
+    pub chem: ChemInfo,
 }
 
 fn fnv(h: &mut u64, bytes: &[u8]) {

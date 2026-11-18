@@ -120,6 +120,7 @@ pub enum Command {
     Note(String),
     HDelete,
     HList,
+    Chem,
     HExport(Option<String>),
     HWrite(Option<String>, bool),
     /// Rectangle snip to the clipboard as an image.
@@ -219,6 +220,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("hl-color", "1-4", "Set the colour of the selection and of its highlight"),
     ("note", "TEXT", "Attach a note to the selection's highlight (margin marker; click the marker to read it)"),
     ("hdelete", "", "Delete the highlight made from the current selection"),
+    ("chem", "", "List chemical names found in the document (hover one for its structure; Enter jumps)"),
     ("hlist", "", "List highlights and notes (type to filter, Enter jumps, Ctrl-X deletes)"),
     ("hexport", "[PATH]", "Write the highlights and notes as Markdown grouped by (printed) page"),
     ("hwrite", "[PATH]", "Write a copy of the PDF with the highlights as real annotations (never the original)"),
@@ -361,6 +363,7 @@ pub fn parse_words(name: &str, args: &[String]) -> Result<Command, String> {
         "note" => Note(rest()?),
         "hdelete" => HDelete,
         "hlist" => HList,
+        "chem" => Chem,
         "hexport" => HExport(args.first().cloned()),
         "hwrite" => HWrite(args.first().cloned(), false),
         "hwrite!" => HWrite(args.first().cloned(), true),

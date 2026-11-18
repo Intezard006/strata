@@ -186,6 +186,14 @@ pub struct PreviewReq {
     pub recolor: Recolor,
 }
 
+/// An SVG (a chemical structure) rendered into a popup tile, its longer side `px` pixels.
+pub struct SvgReq {
+    pub id: u64,
+    pub svg: Vec<u8>,
+    pub px: f32,
+    pub recolor: Recolor,
+}
+
 /// A rectangle rendered to PNG for the clipboard (`:snip`).
 pub struct SnipReq {
     pub id: u64,
@@ -200,6 +208,7 @@ pub struct SnipReq {
 
 pub enum Cmd {
     Preview(PreviewReq),
+    Svg(SvgReq),
     /// Characters with boxes of one page (text selection), from the search text source.
     PageChars { page: u32 },
     Snip(SnipReq),
@@ -468,6 +477,10 @@ impl Renderer {
                 self.shrink_store();
                 self.send(Response::Preview { id: req.id, tile });
             }
+            Cmd::Svg(req) => {
+                let tile = self.render_svg(&req).unwrap_or(Tile { w: 0, h: 0, data: Vec::new() });
+                self.send(Response::Preview { id: req.id, tile });
+            }
             Cmd::PageChars { page } => {
                 let chars = if self.text_path == self.path { page_chars(&self.doc, page) } else { open_doc(&self.text_path).map(|d| page_chars(&d, page)).unwrap_or_default() };
                 self.shrink_store();
@@ -642,6 +655,31 @@ impl Renderer {
         let regions = req.recolor.regions(&imgs, area, s, ((req.rect[0] * s) as i32, (req.rect[1] * s) as i32), (pw as i32, ph as i32));
         for row in 0..ph {
             req.recolor.convert_row(&src[row * stride..row * stride + pw * 4], row as i32, &regions, &mut data);
+        }
+        Some(Tile { w: pw as u32, h: ph as u32, data })
+    }
+
+    /// A structure drawing from SVG bytes, transparent where there is no ink, recolored like a page.
+    fn render_svg(&mut self, req: &SvgReq) -> Option<Tile> {
+        let doc = Document::from_bytes(&req.svg, "structure.svg").ok()?;
+        let page = doc.load_page(0).ok()?;
+        let b = page.bounds().ok()?;
+        let (bw, bh) = ((b.x1 - b.x0).max(1.0), (b.y1 - b.y0).max(1.0));
+        let s = req.px / bw.max(bh);
+        let (w, h) = ((bw * s).ceil().max(1.0) as i32, (bh * s).ceil().max(1.0) as i32);
+        let mut pix = Pixmap::new_with_rect(&self.cs, IRect::new(0, 0, w, h), true).ok()?;
+        pix.clear().ok()?;
+        let mut ctm = Matrix::new_translate(-b.x0, -b.y0);
+        ctm.concat(Matrix::new_scale(s, s));
+        {
+            let dev = Device::from_pixmap(&pix).ok()?;
+            page.run(&dev, &ctm).ok()?;
+        }
+        let (pw, ph, stride) = (pix.width() as usize, pix.height() as usize, pix.stride() as usize);
+        let src = pix.samples();
+        let mut data = Vec::with_capacity(pw * ph);
+        for row in 0..ph {
+            req.recolor.convert_row(&src[row * stride..row * stride + pw * 4], row as i32, &[], &mut data);
         }
         Some(Tile { w: pw as u32, h: ph as u32, data })
     }
