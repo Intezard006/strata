@@ -47,6 +47,7 @@ const TRIVIAL: &[&str] = &[
 
 /// English words (and chemical-sounding non-molecules) that pass the morphology but must never be offered.
 const STOP: &[&str] = &[
+    "bipyramidal", "tetracarbene", "carbinol", "vinylene", "methyl ketone", "ethyl carbenium", "methylketone", "phenylene",
     "determine", "determined", "examine", "examined", "combine", "combined", "imagine", "machine", "routine", "discipline", "medicine", "genuine", "doctrine", "pristine",
     "divine", "feline", "canine", "baseline", "timeline", "outline", "guideline", "pipeline", "streamline", "headline", "deadline", "underline", "borderline", "online",
     "offline", "decline", "incline", "recline", "define", "defined", "refine", "refined", "alkaline", "undefined", "engine", "magazine", "intestine", "adrenaline",
@@ -514,7 +515,7 @@ pub fn extract_page(pin: &PageIn, col: &mut Collector) {
                     }
                     parts = next;
                 }
-                forms = parts;
+                forms = parts.into_iter().filter(|f| !is_stop(f)).collect();
             }
             if forms.is_empty() {
                 continue;
