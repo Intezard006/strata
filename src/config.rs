@@ -69,7 +69,7 @@ pub fn builtin_profiles(pal: Option<&Palette>) -> Vec<Profile> {
     let signal = format!("#{:02x}{:02x}{:02x}", s[0], s[1], s[2]);
     let p = |name: &str, o: &[(&str, &str)]| Profile { name: name.into(), opts: o.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect() };
     vec![
-        p("normal", &[("recolor-lightcolor", "#1e1e2e"), ("recolor-darkcolor", "#ffffff"), ("default-bg", "#1e1e2e99"), ("recolor-keephue", "true")]),
+        p("normal", &[("recolor-lightcolor", "#000000"), ("recolor-darkcolor", "#ffffff"), ("recolor-keephue", "true")]),
         p("textbook", &[("recolor-lightcolor", "rgba(0,0,0,0)"), ("recolor-darkcolor", "rgba(255,255,255,1)"), ("default-bg", "rgba(0,0,0,0)"), ("recolor-keephue", "false")]),
         p("nerv", &[("recolor-lightcolor", "#000000"), ("recolor-darkcolor", &signal), ("default-bg", "#000000"), ("recolor-keephue", "false")]),
     ]
@@ -166,9 +166,9 @@ impl Default for Config {
         Config {
             cache_mb: 40,
             cache_max_mb: 2048,
-            default_bg: [0x1e, 0x1e, 0x2e, 0x99],
+            default_bg: [0, 0, 0, 0x99],
             window_blur: true,
-            recolor: Recolor { light: [0x1e, 0x1e, 0x2e, 0xff], contrast: 2.5, ..Recolor::default() },
+            recolor: Recolor { light: [0, 0, 0, 0xff], contrast: 2.5, ..Recolor::default() },
             scroll_step: 40.0,
             zoom_step: 10.0,
             wheel_step: 50.0,
@@ -536,7 +536,7 @@ mod tests {
         assert_eq!(c.get("window-blur").unwrap(), "false");
         assert!(c.set("window-blur", "maybe").is_err());
         c.set("window-opacity", "0.5").unwrap();
-        assert_eq!(c.default_bg, [0x1e, 0x1e, 0x2e, 128]);
+        assert_eq!(c.default_bg, [0, 0, 0, 128]);
         assert_eq!(c.get("window-opacity").unwrap(), "0.50");
         for bad in ["-0.1", "1.5", "x"] {
             assert!(c.set("window-opacity", bad).is_err());
@@ -640,6 +640,17 @@ mod tests {
     }
 
     #[test]
+    fn normal_keeps_user_opacity() {
+        let profs = builtin_profiles(None);
+        let mut base = Config::default();
+        base.set("window-opacity", "0.25").unwrap();
+        let mut c = base.clone();
+        apply_profile(&profs, "nerv", &base, &mut c);
+        apply_profile(&profs, "normal", &base, &mut c);
+        assert_eq!(c.default_bg, [0, 0, 0, 64]);
+    }
+
+    #[test]
     fn builtin_profiles_apply() {
         let base = Config::default();
         let profs = builtin_profiles(None);
@@ -651,7 +662,7 @@ mod tests {
         assert!(!c.recolor.keephue);
         assert_eq!(apply_profile(&profs, "normal", &base, &mut c), Some(vec![]));
         assert!(c.recolor.keephue);
-        assert_eq!(c.default_bg, [0x1e, 0x1e, 0x2e, 0x99]);
+        assert_eq!(c.default_bg, [0, 0, 0, 0x99]);
         assert_eq!(apply_profile(&profs, "nerv", &base, &mut c), Some(vec![]));
         assert_eq!((c.default_bg, c.recolor.light, c.recolor.dark, c.recolor.keephue), ([0, 0, 0, 255], [0, 0, 0, 255], [0xff, 0x83, 0x24], false));
         let pal = Palette { signal: Some([1, 2, 3]), ..Palette::default() };

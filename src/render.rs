@@ -706,7 +706,7 @@ impl Renderer {
             Some(recolor) => {
                 let tile = self.render_preview(&PreviewReq { id: req.id, page: req.page, rect: req.rect, scale: req.scale, recolor })?;
                 let mut pix = Pixmap::new_with_rect(&self.cs, IRect::new(0, 0, tile.w as i32, tile.h as i32), false).ok()?;
-                let paper = if recolor.light[3] > 0 { [recolor.light[0] as u32, recolor.light[1] as u32, recolor.light[2] as u32] } else { [0x1e, 0x1e, 0x2e] };
+                let paper = if recolor.light[3] > 0 { [recolor.light[0] as u32, recolor.light[1] as u32, recolor.light[2] as u32] } else { [0, 0, 0] };
                 let n = pix.n() as usize;
                 let stride = pix.stride() as usize;
                 let samples = pix.samples_mut();
