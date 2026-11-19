@@ -95,6 +95,7 @@ mod tests {
     /// `target/nerv-statusbar.ppm` for eyeballing and checks the bar really is black with amber text.
     #[test]
     fn statusbar_with_nerv_palette() {
+        let _g = crate::ui::THEME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let Ok(mut t) = TextRenderer::load("monospace", 13.0) else { return };
         let (w, h) = (640, 2 * height(&t) + 20);
         let mut buf = vec![0xff40_4040u32; (w * h) as usize];

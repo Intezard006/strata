@@ -259,3 +259,7 @@ mod tests {
     }
 
 }
+
+/// Serialises tests that mutate or depend on the global theme.
+#[cfg(test)]
+pub static THEME_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());

@@ -111,6 +111,7 @@ mod tests {
     /// Renders the overlay in both looks to `target/help-*.ppm` for eyeballing.
     #[test]
     fn help_renders() {
+        let _g = crate::ui::THEME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let Ok(mut t) = TextRenderer::load("monospace", 13.0) else { return };
         let (w, h) = (900, 520);
         for (name, th) in [("default", crate::ui::Theme::default()), ("nerv", crate::ui::Theme::nerv(&crate::palette::Palette::default()))] {
