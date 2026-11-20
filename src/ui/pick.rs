@@ -283,6 +283,13 @@ pub fn draw(cv: &mut Canvas, t: &mut TextRenderer, p: &mut Pick, bottom_reserved
         t.draw(cv, pad, top, "Nothing here", dim(), cv.w - 2 * pad);
     }
     let tagw = if p.kind == PickKind::Palette { cw * 6 } else { 0 };
+    // label column: as wide as the longest visible label, at least 24 cells and at most half the
+    // window; with no detail text on screen the label may use the whole row
+    let vis = || p.shown.iter().skip(p.scroll).take(nrows).map(|&id| &p.items[id]);
+    let any_detail = vis().any(|it| !it.detail.is_empty());
+    let longest = vis().map(|it| t.width(&it.label)).max().unwrap_or(0) + cw;
+    let max_col = if any_detail { cv.w / 2 } else { cv.w };
+    let col_w = longest.clamp((cw * 24).min(cv.w / 3), max_col.max(cw));
     for (i, &id) in p.shown.iter().skip(p.scroll).take(nrows).enumerate() {
         let y = top + i as i32 * lh;
         let it = &p.items[id];
@@ -293,9 +300,9 @@ pub fn draw(cv: &mut Canvas, t: &mut TextRenderer, p: &mut Pick, bottom_reserved
             t.draw(cv, pad, y, it.group.tag(), dim(), tagw);
         }
         let x0 = pad + tagw;
-        let col2 = x0 + (cw * 24).min(cv.w / 3);
         let rw = t.width(&it.right);
-        t.draw(cv, x0, y, &it.label, fg(), col2 - x0 - cw);
+        let col2 = (x0 + col_w).min(cv.w - rw - 2 * pad);
+        t.draw(cv, x0, y, &it.label, fg(), (col2 - x0 - cw).max(0));
         t.draw(cv, col2, y, &it.detail, dim(), (cv.w - col2 - rw - 3 * pad).max(0));
         t.draw(cv, cv.w - rw - pad, y, &it.right, dim(), rw + 4);
     }
