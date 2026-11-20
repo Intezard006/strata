@@ -34,6 +34,8 @@ pub enum Ext {
     FileChanged,
     /// A message from a helper thread (clipboard, OCR): text and whether it is an error.
     Notice(String, bool),
+    /// Result of a `:browse` recursive walk: generation id and the files found.
+    Walk(u64, Vec<crate::ui::browse::Entry>),
 }
 
 /// What the D-Bus properties report; updated by the app when the page or file changes.

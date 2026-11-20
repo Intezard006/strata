@@ -12,6 +12,9 @@ pub struct Config {
     pub default_bg: [u8; 4],
     /// Compositor blur behind the window (Hyprland only; strength lives in its config).
     pub window_blur: bool,
+    /// `:browse` lists dot-files and dot-folders.
+    pub browse_hidden: bool,
+    pub browse_sort: crate::ui::browse::Sort,
     pub recolor: Recolor,
     pub scroll_step: f32,
     /// Logical pixels per mouse-wheel notch.
@@ -115,6 +118,8 @@ pub const OPTIONS: &[(&str, &str)] = &[
     ("cache-max-mb", "Cap for the on-disk analysis/OCR cache in MB (LRU eviction)"),
     ("default-bg", "Window background colour (#rrggbb, #rrggbbaa, rgba(r,g,b,a))"),
     ("window-blur", "Compositor blur behind the transparent window (true/false; Hyprland, strength is set in its config)"),
+    ("browse-hidden", "`:browse` also lists hidden (dot) files and folders (true/false)"),
+    ("browse-sort", "`:browse` order inside folders: name, modified or recent (folders always first)"),
     ("window-opacity", "Alpha of default-bg, 0-1: how much of the blurred background shows through"),
     ("recolor", "Recolor pages (true/false)"),
     ("original-paper", "Page colour while recolor is off (Ctrl-r); rgba(0,0,0,0) keeps pages transparent"),
@@ -168,6 +173,8 @@ impl Default for Config {
             cache_max_mb: 2048,
             default_bg: [0, 0, 0, 0x99],
             window_blur: true,
+            browse_hidden: false,
+            browse_sort: crate::ui::browse::Sort::Name,
             recolor: Recolor { light: [0, 0, 0, 0xff], contrast: 2.5, ..Recolor::default() },
             scroll_step: 40.0,
             zoom_step: 10.0,
@@ -273,6 +280,8 @@ impl Config {
             "cache-max-mb" => self.cache_max_mb = parse_num(v, 16.0, 1_000_000.0)? as u64,
             "default-bg" => self.default_bg = parse_color(v)?,
             "window-blur" => self.window_blur = parse_bool(v)?,
+            "browse-hidden" => self.browse_hidden = parse_bool(v)?,
+            "browse-sort" => self.browse_sort = crate::ui::browse::Sort::parse(v).ok_or("browse-sort: expected name, modified or recent")?,
             "window-opacity" => self.default_bg = with_alpha(self.default_bg, parse_num(v, 0.0, 1.0)?),
             "recolor" => self.recolor.enabled = parse_bool(v)?,
             "original-paper" => self.recolor.paper = parse_color(v)?,
@@ -361,6 +370,8 @@ impl Config {
             "cache-max-mb" => self.cache_max_mb.to_string(),
             "default-bg" => fmt_color(self.default_bg),
             "window-blur" => self.window_blur.to_string(),
+            "browse-hidden" => self.browse_hidden.to_string(),
+            "browse-sort" => self.browse_sort.name().to_string(),
             "window-opacity" => format!("{:.2}", self.default_bg[3] as f32 / 255.0),
             "recolor" => self.recolor.enabled.to_string(),
             "original-paper" => fmt_color(self.recolor.paper),
@@ -527,6 +538,17 @@ pub fn read(path: &Path, depth: u32, items: &mut Vec<Item>, errors: &mut Vec<Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn browse_options() {
+        let mut c = Config::default();
+        assert!(!c.browse_hidden);
+        c.set("browse-hidden", "true").unwrap();
+        assert_eq!(c.get("browse-hidden").unwrap(), "true");
+        c.set("browse-sort", "recent").unwrap();
+        assert_eq!(c.get("browse-sort").unwrap(), "recent");
+        assert!(c.set("browse-sort", "size").is_err());
+    }
 
     #[test]
     fn blur_and_opacity_options() {

@@ -40,6 +40,8 @@ set recolor-image-dim    0.85
 set recolor-contrast     2.5      # ink contrast for scans and line art: 1 = off; higher = solid grey ink, AA kept
 set recolor-contrast-vector false # also apply it to vector text and drawings
 set recolor-invert-dark-images false  # recolor dark page-sized images (covers) with an inverted mapping
+set browse-hidden       false    # :browse (go) lists dot-files and dot-folders
+set browse-sort         name     # :browse order: name, modified or recent (folders first)
 set goto-printed         true     # :goto 120 means printed page 120 when the book has page numbers
 
 # Look profiles: Ctrl-t cycles, :profile NAME applies. Without any `profile` line, `normal`, `textbook` and `nerv` (amber on black) exist; once you define profiles, copy the `nerv` lines from README to keep it.

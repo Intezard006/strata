@@ -93,6 +93,7 @@ pub enum Command {
     Bdelete(String),
     Bjump(String),
     Recent,
+    Browse(Option<String>),
     SynctexView(String, u32, u32),
     /// Mark commands reached by D-Bus/prompt: set (true) or jump (false) to a mark.
     Mark(bool, char),
@@ -193,6 +194,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("bdelete", "NAME", "Delete the bookmark NAME"),
     ("bjump", "NAME", "Jump to the bookmark NAME"),
     ("recent", "", "List recently opened files (Enter opens)"),
+    ("browse", "[DIR]", "Browse folders and open files (BS up, Tab search below, Ctrl-h hidden, Ctrl-s sort, Ctrl-Enter new window)"),
     ("mark", "KEY", "Set mark KEY (a-z local, A-Z global); same as m KEY"),
     ("jump-mark", "KEY", "Jump to mark KEY; same as ' KEY"),
     ("synctex-view", "LINE:COL:FILE", "Forward search: show the PDF position of a TeX source line"),
@@ -311,6 +313,7 @@ pub fn parse_words(name: &str, args: &[String]) -> Result<Command, String> {
         "bdelete" => Bdelete(rest()?),
         "bjump" => Bjump(rest()?),
         "recent" => Recent,
+        "browse" => Browse(if args.is_empty() { None } else { Some(rest()?) }),
         "mark" | "jump-mark" => {
             let c = one()?;
             let mut cs = c.chars();
@@ -432,6 +435,7 @@ const DEFAULTS: &[(Mode, &str, &str)] = &[
     (Mode::Normal, "m", "mark-prompt"),
     (Mode::Normal, "'", "jump-mark-prompt"),
     (Mode::Normal, "gb", "blist"),
+    (Mode::Normal, "go", "browse"),
     (Mode::Normal, "gf", "float"),
     (Mode::Normal, "gi", "image-toggle"),
     (Mode::Normal, "gP", "pin"),
@@ -600,6 +604,8 @@ mod tests {
     #[test]
     fn parse_commands() {
         assert_eq!(parse("goto 7").unwrap(), Command::Goto("7".into()));
+        assert_eq!(parse("browse").unwrap(), Command::Browse(None));
+        assert_eq!(parse("browse ~/My\\ Books").unwrap(), Command::Browse(Some("~/My Books".into())));
         assert_eq!(parse("set cache-mb 32").unwrap(), Command::Set("cache-mb".into(), Some("32".into())));
         assert_eq!(parse("map index j index-down").unwrap(), Command::Map(Mode::Index, "j".into(), "index-down".into()));
         assert_eq!(parse("map <C-x> goto 3").unwrap(), Command::Map(Mode::Normal, "<C-x>".into(), "goto 3".into()));

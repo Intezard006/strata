@@ -12,7 +12,7 @@ Small and quiet: no polling, no idle wakeups, capped caches, a dedicated render 
 Press `F1` for every key and command, `:` for the command line (`:set`, `:map`, `:open`, `:bmark`, ...).
 Quick tour: `j k` scroll, `Space`/`J` next page, `gg G` first/last, `Tab` index, `f` follow link, `p` preview
 hints, `gp` list of equations/theorems/figures, `/` search, `m a` set mark, `' a` jump to it (`A`-`Z` are global
-and reopen their file), `:bmark NAME`, `gb`/`:blist` bookmarks, `:recent` recent files.
+and reopen their file), `:bmark NAME`, `gb`/`:blist` bookmarks, `:recent` recent files, `go`/`:browse [dir]` a file browser (type to filter; Enter opens or enters, Backspace on an empty filter goes up, `~` home, Tab searches all subfolders, Ctrl-h hidden, Ctrl-s sort, Ctrl-Enter opens in a new window; options `browse-hidden`, `browse-sort name|modified|recent`).
 
 Chemical names (`pyrrole`, `2-methylpropan-1-ol`, `THF`, element names) show their structure, formula and molar
 mass when hovered or picked with `p`; `y` in that popup copies the SMILES and `:chem` lists every name in the book.

@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::num::NonZeroU32;
 use std::path::PathBuf;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -29,6 +29,7 @@ use crate::imagemap::Ovr;
 use crate::render::{Cmd, ImagePick, PreviewReq, RenderHandle, Request, Response, SearchReq, SnipReq, Tile, TileCache, TileKey, Toggled};
 use crate::search::{case_sensitive, Hit, Search};
 use crate::text::TextRenderer;
+use crate::ui::browse;
 use crate::ui::help::Help;
 use crate::ui::pick::{self, Act, Group, Pick, PickItem, PickKind};
 use crate::ui::plist::{self, PList};
@@ -165,6 +166,19 @@ struct Applied {
     blur: bool,
 }
 
+/// State of an open `:browse` picker.
+struct Browse {
+    dir: PathBuf,
+    hidden: bool,
+    sort: browse::Sort,
+    recursive: bool,
+    /// Generation of the current walk; results with another id are stale.
+    gen: u64,
+    /// Set to stop the running walk thread.
+    cancel: Option<Arc<AtomicBool>>,
+    searching: bool,
+}
+
 pub struct App {
     render: RenderHandle,
     layout: Layout,
@@ -202,6 +216,10 @@ pub struct App {
     search_id: u64,
     highlight: bool,
     pre_search_sy: f32,
+    /// `:browse` state; only set while a Browse picker is open.
+    browse: Option<Browse>,
+    /// Last folder browsed this session.
+    last_browse_dir: Option<PathBuf>,
     jumps: Jumplist,
     /// Set while an `open` is in flight: the new path, and the scroll to keep on reload.
     opening: Option<(PathBuf, Option<(u32, f32)>)>,
@@ -359,6 +377,8 @@ impl App {
             search_id: 0,
             highlight: false,
             pre_search_sy: 0.0,
+            browse: None,
+            last_browse_dir: None,
             jumps: Jumplist::default(),
             opening: None,
             watch: None,
@@ -964,6 +984,9 @@ impl App {
                 self.goto_page_y(page as usize, Some(y));
             }
             Act::Open(path) => self.exec(Command::Open(path), None, el),
+            Act::OpenPath(p) => self.open_file(p),
+            Act::Browse(d) => self.browse_show(d, None, false),
+            Act::Nothing => {}
             Act::Goto(page, y) => {
                 self.jumps.push(self.sy);
                 self.goto_page_y(page as usize, Some(y));
@@ -1285,6 +1308,252 @@ impl App {
         self.overlay = Overlay::Pick(Pick::new(PickKind::Palette, "Palette", items));
     }
 
+    // ---- file browser -------------------------------------------------------------------
+
+    fn home_dir() -> PathBuf {
+        std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"))
+    }
+
+    fn browse_stop(&mut self) {
+        if let Some(c) = self.browse.as_ref().and_then(|b| b.cancel.as_ref()) {
+            c.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// Close the browser's state (the picker itself is dropped by the caller).
+    fn browse_close(&mut self) {
+        self.browse_stop();
+        self.browse = None;
+    }
+
+    fn open_browse(&mut self, arg: Option<String>) {
+        let home = Self::home_dir();
+        let doc_dir = self.path.parent().map(PathBuf::from).filter(|p| !p.as_os_str().is_empty());
+        let base = doc_dir.clone().unwrap_or_else(|| home.clone());
+        let study = home.join("Study");
+        let dir = match arg {
+            Some(a) => browse::resolve_dir(&a, &base, &home),
+            None => self.last_browse_dir.clone().or(doc_dir).or_else(|| study.is_dir().then_some(study)).unwrap_or(home),
+        };
+        self.browse_close();
+        self.browse = Some(Browse { dir: dir.clone(), hidden: self.cfg.browse_hidden, sort: self.cfg.browse_sort, recursive: false, gen: 0, cancel: None, searching: false });
+        self.browse_show(dir, None, false);
+    }
+
+    fn browse_title(&self) -> String {
+        let Some(b) = &self.browse else { return "Browse".into() };
+        let mut t = format!("Browse {}", browse::tilde(&b.dir, &Self::home_dir()));
+        if b.recursive {
+            t.push_str(if b.searching { "  [all subfolders: searching...]" } else { "  [all subfolders]" });
+        }
+        t.push_str(&format!("  [{}{}]", b.sort.name(), if b.hidden { ", hidden" } else { "" }));
+        t
+    }
+
+    /// List `dir` into the picker (creating it when none is open). On an unreadable folder the
+    /// current view stays and the error is shown; with no picker yet a single error row is shown.
+    fn browse_show(&mut self, dir: PathBuf, select: Option<PathBuf>, keep_query: bool) {
+        let Some(b) = self.browse.as_mut() else { return };
+        if let Some(c) = b.cancel.take() {
+            c.store(true, Ordering::Relaxed);
+        }
+        b.gen += 1;
+        let (hidden, sort) = (b.hidden, b.sort);
+        let recent: Vec<PathBuf> = if sort == browse::Sort::Recent { self.db.as_ref().map(|d| d.recent(200).into_iter().map(|(p, _)| p).collect()).unwrap_or_default() } else { Vec::new() };
+        let had_pick = matches!(&self.overlay, Overlay::Pick(p) if p.kind == PickKind::Browse);
+        let items = match browse::list_dir(&dir, hidden, sort, &recent) {
+            Ok(v) => {
+                if v.is_empty() {
+                    vec![PickItem { label: "(empty)".into(), detail: String::new(), right: String::new(), act: Act::Nothing, group: Group::Plain, bonus: 0 }]
+                } else {
+                    v.into_iter().map(|e| browse_item(e)).collect()
+                }
+            }
+            Err(e) => {
+                if had_pick {
+                    self.err(e);
+                    return;
+                }
+                vec![PickItem { label: e, detail: String::new(), right: String::new(), act: Act::Nothing, group: Group::Plain, bonus: 0 }]
+            }
+        };
+        if let Some(b) = self.browse.as_mut() {
+            b.dir = dir.clone();
+            b.recursive = false;
+            b.searching = false;
+        }
+        self.last_browse_dir = Some(dir);
+        let title = self.browse_title();
+        match &mut self.overlay {
+            Overlay::Pick(p) if p.kind == PickKind::Browse => {
+                if !keep_query {
+                    p.query.clear();
+                }
+                p.title = title;
+                p.set_items(items);
+                if let Some(s) = select {
+                    p.select_where(|it| matches!(&it.act, Act::Browse(d) if *d == s));
+                }
+            }
+            _ => self.overlay = Overlay::Pick(Pick::new(PickKind::Browse, title, items)),
+        }
+    }
+
+    /// Start or stop the recursive search of the current folder.
+    fn browse_toggle_walk(&mut self) {
+        let Some(b) = self.browse.as_mut() else { return };
+        if b.recursive {
+            let dir = b.dir.clone();
+            self.browse_show(dir, None, true);
+            return;
+        }
+        if let Some(c) = b.cancel.take() {
+            c.store(true, Ordering::Relaxed);
+        }
+        b.gen += 1;
+        b.recursive = true;
+        b.searching = true;
+        let cancel = Arc::new(AtomicBool::new(false));
+        b.cancel = Some(cancel.clone());
+        let (gen, root, hidden) = (b.gen, b.dir.clone(), b.hidden);
+        let (tx, proxy) = (self.ext_tx.clone(), self.proxy.clone());
+        std::thread::spawn(move || {
+            let found = browse::walk(&root, hidden, &cancel, browse::WALK_CAP, browse::WALK_DEPTH);
+            if !cancel.load(Ordering::Relaxed) {
+                let _ = tx.send(Ext::Walk(gen, found));
+                let _ = proxy.send_event(());
+            }
+        });
+        let title = self.browse_title();
+        if let Overlay::Pick(p) = &mut self.overlay {
+            p.title = title;
+        }
+    }
+
+    /// Walk results reach the UI thread as `Ext::Walk` through the ext channel and the event-loop proxy.
+    fn browse_walked(&mut self, gen: u64, found: Vec<browse::Entry>) {
+        match &mut self.browse {
+            Some(b) if b.gen == gen && b.recursive => {
+                b.searching = false;
+                b.cancel = None;
+            }
+            _ => return, // stale or closed
+        }
+        let n = found.len();
+        let items: Vec<PickItem> = if found.is_empty() {
+            vec![PickItem { label: "(no files below here)".into(), detail: String::new(), right: String::new(), act: Act::Nothing, group: Group::Plain, bonus: 0 }]
+        } else {
+            found.into_iter().map(|e| browse_item(e)).collect()
+        };
+        let title = self.browse_title();
+        if let Overlay::Pick(p) = &mut self.overlay {
+            if p.kind == PickKind::Browse {
+                p.title = title;
+                p.set_items(items);
+            }
+        }
+        if n >= browse::WALK_CAP {
+            self.msg(format!("Search stopped at {n} files"));
+        }
+    }
+
+    fn browse_key(&mut self, token: String, ch: Option<char>, el: &ActiveEventLoop) {
+        let Overlay::Pick(pk) = &mut self.overlay else { return };
+        let empty = pk.query.is_empty();
+        let Some(b) = self.browse.as_ref() else { return };
+        let (dir, hidden, sort) = (b.dir.clone(), b.hidden, b.sort);
+        match token.as_str() {
+            "<Esc>" => {
+                self.browse_close();
+                self.overlay = Overlay::None;
+            }
+            "<C-u>" => pk.clear_query(),
+            "<Down>" | "<C-n>" => pk.move_sel(1),
+            "<Up>" | "<C-p>" => pk.move_sel(-1),
+            "<PgDn>" | "<C-d>" => pk.move_sel(10),
+            "<PgUp>" => pk.move_sel(-10),
+            "<CR>" | "<C-CR>" => {
+                let act = pk.current().map(|i| i.act.clone());
+                match act {
+                    Some(Act::Browse(d)) if token == "<CR>" => self.browse_show(d, None, false),
+                    Some(Act::OpenPath(p)) if token == "<C-CR>" => {
+                        match std::env::current_exe().and_then(|exe| {
+                            std::process::Command::new(exe).arg(&p).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn()
+                        }) {
+                            Ok(mut child) => {
+                                std::thread::spawn(move || {
+                                    let _ = child.wait();
+                                });
+                                self.msg(format!("Opened {} in a new window", p.display()));
+                            }
+                            Err(e) => self.err(format!("new window: {e}")),
+                        }
+                    }
+                    Some(a @ Act::OpenPath(_)) => {
+                        self.browse_close();
+                        self.overlay = Overlay::None;
+                        self.run_act(a, el);
+                    }
+                    _ => {}
+                }
+            }
+            "<BS>" if empty => {
+                let parent = browse::parent(&dir);
+                if parent == dir {
+                    return;
+                }
+                self.browse_show(parent, Some(dir), false);
+            }
+            "<BS>" => pk.backspace(),
+            "<Tab>" => self.browse_toggle_walk(),
+            "<C-h>" => {
+                if let Some(b) = self.browse.as_mut() {
+                    b.hidden = !hidden;
+                }
+                self.browse_relist();
+                self.msg(format!("Hidden files: {}", if hidden { "off" } else { "on" }));
+            }
+            "<C-s>" => {
+                let next = sort.next();
+                if let Some(b) = self.browse.as_mut() {
+                    b.sort = next;
+                }
+                self.browse_relist();
+                self.msg(format!("Sort: {}", next.name()));
+            }
+            _ => {
+                if let Some(c) = ch.filter(|c| !c.is_control()) {
+                    if c == '~' && empty {
+                        self.browse_show(Self::home_dir(), None, false);
+                    } else {
+                        pk.type_char(c);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Re-read the current folder (or restart the walk) after hidden/sort changed, keeping the query.
+    fn browse_relist(&mut self) {
+        let Some(b) = self.browse.as_ref() else { return };
+        let (dir, rec) = (b.dir.clone(), b.recursive);
+        self.browse_show(dir, None, true);
+        if rec {
+            self.browse_toggle_walk();
+        }
+    }
+
+    fn open_file(&mut self, mut path: PathBuf) {
+        if path.is_relative() {
+            path = std::env::current_dir().unwrap_or_default().join(path);
+        }
+        self.save_state();
+        self.msg(format!("Opening {}...", path.display()));
+        self.opening = Some((path.clone(), None));
+        self.reload_again = false;
+        let _ = self.render.req_tx.send(Cmd::Open(path));
+    }
+
     fn open_recent(&mut self) {
         let items: Vec<PickItem> = match &self.db {
             Some(db) => db.recent(60).into_iter().map(|(p, t)| {
@@ -1385,6 +1654,7 @@ impl App {
                 if e { self.err(m) } else { self.msg(m) }
             }
             Ext::Signal => el.exit(),
+            Ext::Walk(gen, found) => self.browse_walked(gen, found),
             Ext::Exec(line) if debug() && line.starts_with("debug-shot ") => {
                 self.shot = Some(PathBuf::from(line["debug-shot ".len()..].trim()));
                 self.redraw();
@@ -1949,17 +2219,8 @@ impl App {
                 }
                 self.apply_config();
             }
-            Command::Open(p) => {
-                let mut path = PathBuf::from(&p);
-                if path.is_relative() {
-                    path = std::env::current_dir().unwrap_or_default().join(path);
-                }
-                self.save_state();
-                self.msg(format!("Opening {p}..."));
-                self.opening = Some((path.clone(), None));
-                self.reload_again = false;
-                let _ = self.render.req_tx.send(Cmd::Open(path));
-            }
+            Command::Open(p) => self.open_file(PathBuf::from(p)),
+            Command::Browse(arg) => self.open_browse(arg),
             Command::Reload => self.start_reload(),
             Command::Ocr => {
                 self.start_analysis(true, false);
@@ -2329,6 +2590,7 @@ impl App {
     // ---- keys ---------------------------------------------------------------------------
 
     fn on_key(&mut self, token: String, ch: Option<char>, el: &ActiveEventLoop) {
+        let token = if token == "<C-CR>" && !matches!(&self.overlay, Overlay::Pick(p) if p.kind == PickKind::Browse) { "<CR>".to_string() } else { token };
         self.message = None;
         self.flash = None;
         self.unpresent = None;
@@ -2395,6 +2657,9 @@ impl App {
                         }
                     }
                 }
+            }
+            Overlay::Pick(pk) if pk.kind == PickKind::Browse => {
+                self.browse_key(token, ch, el);
             }
             Overlay::Pick(pk) => match token.as_str() {
                 "<Esc>" => self.overlay = Overlay::None,
@@ -2767,6 +3032,7 @@ impl App {
                 PickKind::Palette => "PALETTE",
                 PickKind::Highlights => "HIGHLIGHTS",
                 PickKind::Chem => "CHEMISTRY",
+                PickKind::Browse => "BROWSE",
             },
             (_, Mode::Popup) => "PREVIEW",
             (_, Mode::Index) => "INDEX",
@@ -2980,6 +3246,7 @@ fn key_input(ev: &KeyEvent, m: &ModifiersState) -> Option<(String, Option<char>)
             let t = match n {
                 NamedKey::Space if shift => "<S-Space>",
                 NamedKey::Space => "<Space>",
+                NamedKey::Enter if ctrl => "<C-CR>",
                 NamedKey::Enter => "<CR>",
                 NamedKey::Tab if ctrl => "<C-i>",
                 NamedKey::Tab => "<Tab>",
@@ -3117,6 +3384,7 @@ impl ApplicationHandler<()> for App {
                         _ => None,
                     };
                     if let Some(h) = hit {
+                        self.jumps.push(self.sy); // the first hit of a search: Ctrl-o returns here
                         self.jump_to_hit(h);
                     }
                 }
@@ -3276,6 +3544,15 @@ impl ApplicationHandler<()> for App {
 
 #[allow(dead_code)]
 fn _assert_tile_send(_: Tile) {}
+
+fn browse_item(e: browse::Entry) -> PickItem {
+    if e.is_dir {
+        let label = format!("{}/", e.name);
+        return PickItem { label, detail: String::new(), right: "dir".into(), act: Act::Browse(e.path), group: Group::Plain, bonus: 0 };
+    }
+    let right = if e.mtime > 0 { ago(e.mtime) } else { String::new() };
+    PickItem { label: e.name, detail: String::new(), right, act: Act::OpenPath(e.path), group: Group::Plain, bonus: 0 }
+}
 
 /// "3 h ago" style age for the recent-files list.
 fn ago(t: i64) -> String {

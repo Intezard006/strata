@@ -1,5 +1,6 @@
 //! Drawing primitives shared by the UI panels.
 
+pub mod browse;
 pub mod help;
 pub mod index;
 pub mod input;

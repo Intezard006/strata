@@ -11,6 +11,7 @@ pub enum PickKind {
     Palette,
     Highlights,
     Chem,
+    Browse,
 }
 
 /// What Enter does with an item.
@@ -22,6 +23,12 @@ pub enum Act {
     Goto(u32, f32),
     Bookmark(String),
     Open(String),
+    /// Open a file by its real path (names that are not UTF-8 cannot go through `Open`).
+    OpenPath(std::path::PathBuf),
+    /// Browser: enter a folder.
+    Browse(std::path::PathBuf),
+    /// Placeholder rows: nothing happens.
+    Nothing,
     /// A highlight: database id, page, y of its first line.
     Highlight(i64, u32, f32),
 }
@@ -89,7 +96,7 @@ pub struct PickItem {
 
 pub struct Pick {
     pub kind: PickKind,
-    pub title: &'static str,
+    pub title: String,
     pub query: String,
     pub sel: usize,
     pub scroll: usize,
@@ -155,8 +162,8 @@ pub fn score(needle: &str, hay: &str) -> Option<i32> {
 }
 
 impl Pick {
-    pub fn new(kind: PickKind, title: &'static str, items: Vec<PickItem>) -> Self {
-        let mut p = Pick { kind, title, query: String::new(), sel: 0, scroll: 0, items, shown: Vec::new() };
+    pub fn new(kind: PickKind, title: impl Into<String>, items: Vec<PickItem>) -> Self {
+        let mut p = Pick { kind, title: title.into(), query: String::new(), sel: 0, scroll: 0, items, shown: Vec::new() };
         p.refilter();
         p
     }
@@ -186,7 +193,7 @@ impl Pick {
             let rank = if needle.trim().is_empty() { it.group.priority() * 100 + it.bonus - (i as i32).min(99) } else { s * 4 + it.group.priority() + it.bonus };
             v.push((rank, i));
         }
-        if self.kind == PickKind::Palette {
+        if self.kind == PickKind::Palette || (self.kind == PickKind::Browse && !needle.trim().is_empty()) {
             v.sort_by_key(|&(r, i)| (std::cmp::Reverse(r), i));
         }
         self.shown = v.into_iter().map(|(_, i)| i).collect();
@@ -229,6 +236,21 @@ impl Pick {
         }
     }
 
+    /// Replace the rows (browser navigation), keeping the query.
+    pub fn set_items(&mut self, items: Vec<PickItem>) {
+        self.items = items;
+        self.sel = 0;
+        self.scroll = 0;
+        self.refilter();
+    }
+
+    /// Select the first shown row matching `f`.
+    pub fn select_where(&mut self, f: impl Fn(&PickItem) -> bool) {
+        if let Some(i) = self.shown.iter().position(|&i| f(&self.items[i])) {
+            self.sel = i;
+        }
+    }
+
     pub fn clear_query(&mut self) {
         self.query.clear();
         self.sel = 0;
@@ -242,7 +264,11 @@ pub fn draw(cv: &mut Canvas, t: &mut TextRenderer, p: &mut Pick, bottom_reserved
     let lh = t.line_h;
     let cw = t.width("M").max(1);
     let pad = cw * 2;
-    let hint = if p.kind == PickKind::Palette { "  > cmds  # index  @ bookmarks  = previews  % recent" } else { "" };
+    let hint = match p.kind {
+        PickKind::Palette => "  > cmds  # index  @ bookmarks  = previews  % recent",
+        PickKind::Browse => "  BS up  ~ home  Tab search below  ^H hidden  ^S sort  ^Enter new window",
+        _ => "",
+    };
     let del = if p.kind == PickKind::Highlights { ", Ctrl-X delete" } else { "" };
     let title = format!("{}  ({} shown; Enter select{}, Esc close){}   filter: {}_", p.title, p.shown.len(), del, hint, p.query);
     t.draw(cv, pad, 6, &title, accent(), cv.w - 2 * pad);
