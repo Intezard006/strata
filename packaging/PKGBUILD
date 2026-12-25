@@ -51,5 +51,6 @@ package() {
   install -Dm644 packaging/strata.desktop "$pkgdir/usr/share/applications/strata.desktop"
   install -Dm644 stratarc.example "$pkgdir/usr/share/doc/strata/stratarc.example"
   install -Dm644 README.md "$pkgdir/usr/share/doc/strata/README.md"
+  install -Dm644 docs/MANUAL.md "$pkgdir/usr/share/doc/strata/docs/MANUAL.md"
   install -Dm755 contrib/textbook-toggle.sh "$pkgdir/usr/share/doc/strata/textbook-toggle.sh"
 }
