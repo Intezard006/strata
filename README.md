@@ -102,3 +102,8 @@ set recolor-lightcolor "rgba(0,0,0,0)"
 
 - [Manual](docs/MANUAL.md): every feature in detail, including vimtex setup and D-Bus control
 - [Example config](stratarc.example)
+
+## Licence
+
+strata is licensed under the [GNU AGPL v3](LICENSE), as is [MuPDF](https://mupdf.com), which it uses to
+read documents. The copy of softbuffer in `vendor/` keeps its own MIT or Apache 2.0 licence.
