@@ -26,7 +26,14 @@ Every equation, theorem, definition and figure in the book, in one searchable li
 You need Linux with a Wayland compositor. strata is written for Hyprland; blur and a few window features
 only work there.
 
-**Arch Linux:**
+**Arch Linux, ready-made package** (64-bit Intel or AMD):
+
+```sh
+curl -LO https://github.com/Intezard006/strata/releases/latest/download/strata-x86_64.pkg.tar.zst
+sudo pacman -U strata-x86_64.pkg.tar.zst
+```
+
+**Arch Linux, from source:**
 
 ```sh
 git clone https://github.com/Intezard006/strata.git
@@ -105,5 +112,5 @@ set recolor-lightcolor "rgba(0,0,0,0)"
 
 ## Licence
 
-strata is licensed under the [GNU AGPL v3](LICENSE), as is [MuPDF](https://mupdf.com), which it uses to
-read documents. The copy of softbuffer in `vendor/` keeps its own MIT or Apache 2.0 licence.
+strata is licensed under the [GNU AGPL](LICENSE), version 3 or later. It reads documents with
+[MuPDF](https://mupdf.com), which is also under the AGPL. The copy of softbuffer in `vendor/` keeps its own MIT or Apache 2.0 licence.
